@@ -1,0 +1,58 @@
+# Comdb2 lrl for the Antithesis bank+register harness.
+# Rendered at first boot from cluster-entrypoint.sh.
+# Tracks tests/tools/linearizable/linearizable.lrl, with stale knobs removed
+# (some Durable-LSN attrs and `disable_new_snapshot` were dropped from the
+# upstream source since linearizable.lrl was last touched).
+
+name @DBNAME@
+dir  @DBDIR@
+
+cluster nodes @CLUSTER_NODES@
+
+# --- Linearizable / durable-LSN configuration
+# enable_serial_isolation already turns on snapshot-isolation (gbl_snapisol=1);
+# stacking enable_snapshot_isolation on top additionally activates the modsnap
+# path (gbl_use_modsnap_for_snapshot, TRANLEVEL_MODSNAP) which no reference
+# config combines with serial isolation. We omit it; tests/tools/linearizable/
+# linearizable.lrl uses only enable_serial_isolation.
+enable_serial_isolation
+
+# perfect_ckp is pinned off to match linearizable.lrl (commented there as
+# "causing crashes"). Today's default is 0; pinning makes us robust to future
+# default flips.
+perfect_ckp 0
+
+setattr DURABLE_LSNS 1
+setattr DURABLE_LSN_REQUEST_WAITMS 2000
+# Default is 1 (reject SQL on master and reroute to a coherent replica).
+# Tracks tests/tools/linearizable/linearizable.lrl. Without this, cdb2api
+# transparently reroutes any read aimed at master to a replica, which
+# masks master-vs-replica triage and forces every HASQL+SERIALIZABLE read
+# to hit the bdb_osql_trn_register replication-apply race surface.
+setattr MASTER_REJECT_REQUESTS 0
+setattr SYNCTRANSACTIONS 1
+setattr LOGDELETE_RUN_INTERVAL 1
+# STARTUP_SYNC_ATTEMPTS = -1 blocks startup until the node is coherent with
+# the cluster (matches linearizable.lrl). A finite count means a fault during
+# startup can let a node come up partially synced and amplify into a storm.
+setattr STARTUP_SYNC_ATTEMPTS -1
+setattr REP_PROCESSORS 0
+setattr REP_WORKERS 0
+setattr UDP_DROP_WARN_PERCENT 100
+setattr SOSQL_MAX_COMMIT_WAIT_SEC 60
+
+# Lower the blkseq dedup window so the post-window path is reachable in finite
+# Antithesis timelines (catalog refinement R11; default in bdb/attr.h:529 is 600s).
+setattr PRIVATE_BLKSEQ_MAXAGE 30
+
+# --- Watchdog tolerance under Antithesis fault injection
+# Production defaults for these two are 1 (single-strike abort). Under
+# Antithesis the I/O probe and slow-client gating fire on transient
+# fault-injected disruption (FD pressure, paused processes, network blackouts)
+# that aren't real liveness failures, so we raise to 3 strikes only inside
+# the test cluster. The third watchdog tolerance knob
+# (watchdog_watch_consecutive_failures_to_abort) already defaults to 3 in the
+# SUT because pause-and-resume legitimately makes the watchdog timestamp look
+# ancient — no override needed.
+watchdog_io_consecutive_failures_to_abort 3
+client_slow_consecutive_failures_to_abort 3

@@ -1,0 +1,111 @@
+name: comdb2
+
+# 5 server nodes (m1..m5) and 2 workload containers (bank, register).
+#
+# Server image: antithesis/images/server.Dockerfile (sancov-instrumented
+# comdb2 binary, slim debian runtime).
+#
+# Workload image: antithesis/images/workload.Dockerfile (python3 +
+# python-comdb2 statically linking libcdb2api.a, plus the test commands
+# and library code under antithesis/{workload,test}/).
+#
+# Both Dockerfiles are self-contained multi-stage; BuildKit shares cached
+# layers between them when the source tree hasn't changed.
+#
+# Antithesis runs on linux/amd64; every service forces that platform.
+# NO_COLOR=1 everywhere -- Antithesis stores raw bytes; ANSI codes render
+# as garbage in the report.
+
+x-server-template: &server-template
+  platform: linux/amd64
+  build:
+    context: ../..
+    dockerfile: antithesis/images/server.Dockerfile
+  image: aditya-comdb2-server:latest
+  environment:
+    NO_COLOR: "1"
+    COMDB2_DBNAME: "testdb"
+    COMDB2_DBDIR: "/db"
+    COMDB2_CLUSTER_NODES: "m1 m2 m3 m4 m5"
+    COMDB2_BOOTSTRAP_NODE: "m1"
+  # Default Docker ulimits (1024 NOFILE) are below comdb2's plausible
+  # working set under Antithesis network-fault retry storms: 4 peer
+  # sockets + replication listeners + appsock pool (MAXAPPSOCKSLIMIT
+  # default 1400) + BDB env/log/table FDs + libvoidstar stdio + sancov
+  # write-back can comfortably exceed 1024. comdb2 raises its soft
+  # RLIMIT_NOFILE to the container's hard limit at startup -- so the
+  # hard limit is what binds. We lift to 65536 to remove the ceiling
+  # entirely; this also prevents the watchdog FD-exhaustion abort
+  # (db/watchdog.c:172-181's Close(-1) on EBADF after open("/")
+  # returns -1 under FD pressure).
+  ulimits:
+    nofile:
+      soft: 65536
+      hard: 65536
+    nproc:
+      soft: 65536
+      hard: 65536
+  expose:
+    - "5105"
+
+x-workload-template: &workload-template
+  platform: linux/amd64
+  build:
+    context: ../..
+    dockerfile: antithesis/images/workload.Dockerfile
+  image: aditya-comdb2-workload:latest
+  environment:
+    NO_COLOR: "1"
+    COMDB2_DBNAME: "testdb"
+    COMDB2_HOST: "m1"
+    COMDB2_WAIT_SECS: "300"
+    PYTHONPATH: "/opt/bb/python"
+  ulimits:
+    nofile:
+      soft: 65536
+      hard: 65536
+    nproc:
+      soft: 65536
+      hard: 65536
+  depends_on:
+    - m1
+    - m2
+    - m3
+    - m4
+    - m5
+
+services:
+  m1:
+    <<: *server-template
+    container_name: m1
+    hostname: m1
+
+  m2:
+    <<: *server-template
+    container_name: m2
+    hostname: m2
+
+  m3:
+    <<: *server-template
+    container_name: m3
+    hostname: m3
+
+  m4:
+    <<: *server-template
+    container_name: m4
+    hostname: m4
+
+  m5:
+    <<: *server-template
+    container_name: m5
+    hostname: m5
+
+  bank:
+    <<: *workload-template
+    container_name: bank
+    hostname: bank
+
+  register:
+    <<: *workload-template
+    container_name: register
+    hostname: register
