@@ -25,10 +25,12 @@ The reader-side hoist closes the ~70-line race window on the observed bug; the w
 
 Two 1-hour Antithesis runs, identical workload + harness + fault model, only the binary differs.
 
-| Arm | `watchdog_thread` SIGABRT | Report |
-|---|---|---|
-| Control (no fix) | fires 3× | <https://honey-whale.antithesis.com/report/zEADGuy7kcPhpq5lDzlyxfRW/> |
-| Variant (combined fix) | silent | <https://honey-whale.antithesis.com/report/qWZelOF6rk_0mX-tBrxsKMp9/> |
+| Arm | `watchdog_thread` SIGABRT | Run name | Run ID |
+|---|---|---|---|
+| Control (no fix) | fires 3× | `exe-dev-comdb2-bank-1h-uafA` | `zEADGuy7kcPhpq5lDzlyxfRW` |
+| Variant (combined fix) | silent | `exe-dev-comdb2-bank-1h-uafB` | `qWZelOF6rk_0mX-tBrxsKMp9` |
+
+Search the run names on the `honey-whale` tenant runs page.
 
 Server image digests:
 - Control: `aditya-comdb2-server@sha256:39b0a941c7609aa7a7e7654185a033174f5c06469cd7fb0affd128362ae5a58f`
