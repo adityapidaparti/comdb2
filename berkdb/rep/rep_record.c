@@ -156,6 +156,11 @@ extern void allow_sc_to_run(void);
 extern int __txn_commit_map_add_nolock(DB_ENV *, u_int64_t, DB_LSN);
 extern int __txn_commit_map_add(DB_ENV *, u_int64_t, DB_LSN);
 extern int get_commit_lsn_map_switch_value();
+extern int update_shadows_beforecommit(void *bdb_state,
+	DB_LSN *last_logical_lsn, unsigned long long *commit_genid,
+	int is_master);
+extern void bdb_osql_trn_repo_lock(void);
+extern void bdb_osql_trn_repo_unlock(void);
 
 int64_t gbl_rep_trans_parallel = 0, gbl_rep_trans_serial =
 	0, gbl_rep_trans_deadlocked = 0, gbl_rep_trans_inline =
@@ -4771,6 +4776,7 @@ processor_thd(struct thdpool *pool, void *work, void *thddata, int op)
 
 	Pthread_mutex_unlock(&dbenv->txmap->txmap_mutexp);
 
+	bdb_advance_last_applied_lsn(dbenv->app_private, &rp->commit_lsn);
 
 	/* cleanup - similar to __rep_process_txn */
 err:
@@ -4941,7 +4947,7 @@ __rep_process_txn_int(dbenv, rctl, rec, ltrans, maxlsn, commit_gen, rep_gen, loc
 	LSN_COLLECTION lc;
 	DB_LOCKREQ req, *lvp;
 	DB_LOGC *logc;
-	DB_LSN prev_lsn, *lsnp;
+	DB_LSN prev_lsn, shadow_lsn, *lsnp;
 	DB_REP *db_rep;
 	REP *rep;
 	uint32_t lflags = 0;
@@ -4965,6 +4971,7 @@ __rep_process_txn_int(dbenv, rctl, rec, ltrans, maxlsn, commit_gen, rep_gen, loc
 	unsigned long long context = 0;
 	int had_serializable_records = 0;
 	int get_locks_and_ack = 1;
+	int update_shadows = 0;
 	void *pglogs = NULL;
 	u_int32_t keycnt = 0;
 	int endianize = 0;
@@ -5182,6 +5189,12 @@ __rep_process_txn_int(dbenv, rctl, rec, ltrans, maxlsn, commit_gen, rep_gen, loc
 		utxnid = prep_args->txnid->utxnid;
 		lock_dbt = &prep_args->locks;
 	}
+	shadow_lsn = prev_lsn;
+	update_shadows = !gbl_rowlocks && !F_ISSET(rep, REP_F_MASTER) &&
+		txn_rl_args == NULL && txn_dist_commit_args == NULL &&
+		(rectype == DB___txn_regop ||
+		 rectype == DB___txn_regop_gen ||
+		 rectype == DB___txn_regop_gen_endianize);
 
 	if (collect_before_locking) {
 		if (lcin)
@@ -5309,10 +5322,29 @@ __rep_process_txn_int(dbenv, rctl, rec, ltrans, maxlsn, commit_gen, rep_gen, loc
 		//		2. a new snapshot txn ('B') starts with txn A's commit lsn as its start lsn
 		//		3. txn B doesn't see txn A's updates because txn A hasn't acquired locks yet
 
-		if (context) {
+		if (update_shadows) {
+			/* Keep snapshot registration out between undo publication
+			 * and advancing the commit context.  is_master=1 reuses
+			 * the caller-held trn_repo_mtx. */
+			bdb_osql_trn_repo_lock();
+			t_ret = update_shadows_beforecommit(dbenv->app_private,
+					&shadow_lsn, context ? &context : NULL, 1);
+			if (t_ret != 0) {
+				line = __LINE__;
+				ret = t_ret;
+			}
+		}
+
+		if (ret == 0 && context) {
 			set_commit_context(context, commit_gen,
 				&(rctl->lsn), args, rectype);
 		}
+
+		if (update_shadows)
+			bdb_osql_trn_repo_unlock();
+
+		if (ret != 0)
+			goto err;
 
 		if (td_stats) {
 			x2 = bb_berkdb_fasttime(), d = (x2 - x1);
@@ -5495,6 +5527,7 @@ __rep_process_txn_int(dbenv, rctl, rec, ltrans, maxlsn, commit_gen, rep_gen, loc
 
 	Pthread_mutex_unlock(&dbenv->txmap->txmap_mutexp);
 
+	bdb_advance_last_applied_lsn(dbenv->app_private, &rctl->lsn);
 
 	if (td_stats) {
 		x2 = bb_berkdb_fasttime();
@@ -5778,6 +5811,8 @@ reset_recovery_processor(rp)
 		__db_txnlist_end(dbenv, rp->txninfo);
 		rp->txninfo = NULL;
 	}
+	rp->update_shadows = 0;
+	ZERO_LSN(rp->shadow_lsn);
 
 	lc_free(dbenv, rp, &rp->lc);
 
@@ -5819,6 +5854,7 @@ __rep_process_txn_concurrent_int(dbenv, rctl, rec, ltrans, ctrllsn, maxlsn,
 	__txn_xa_regop_args *prep_args = NULL;
 	u_int32_t lockid = DB_LOCK_INVALIDID, rectype = 0;
 	int ret, t_ret, throwdeadlock = 0;
+	int update_shadows_locked = 0;
 	void *txninfo;
 	struct __recovery_processor *rp;
 	int had_serializable_records = 0;
@@ -5895,6 +5931,8 @@ bad_resize:	;
 	rp->lc.memused = 0;
 	rp->txninfo = NULL;
 	rp->context = 0;
+	rp->update_shadows = 0;
+	ZERO_LSN(rp->shadow_lsn);
 	if ((ret= __os_malloc(dbenv, sizeof(LISTC_T(UTXNID)), &rp->lc.child_utxnids) != 0)) {
 		goto err;
 	}
@@ -6092,6 +6130,12 @@ bad_resize:	;
 		utxnid = prep_args->txnid->utxnid;
 		lock_dbt = &prep_args->locks;
 	}
+	rp->shadow_lsn = prev_lsn;
+	rp->update_shadows = !gbl_rowlocks && !F_ISSET(rep, REP_F_MASTER) &&
+		txn_rl_args == NULL && txn_dist_commit_args == NULL &&
+		(rectype == DB___txn_regop ||
+		 rectype == DB___txn_regop_gen ||
+		 rectype == DB___txn_regop_gen_endianize);
 
 	/* XXX new logic: collect the locks & commit context, and then send the ack */
 	int polltime;
@@ -6201,10 +6245,31 @@ bad_resize:	;
 	if (ret != 0)
 		goto err;
 
+	if (ret == 0 && rp->update_shadows && !throwdeadlock) {
+		/* Match the serial path: publish undo and advance the commit
+		 * context while holding trn_repo_mtx. */
+		bdb_osql_trn_repo_lock();
+		update_shadows_locked = 1;
+		t_ret = update_shadows_beforecommit(dbenv->app_private,
+				&rp->shadow_lsn, rp->context ? &rp->context : NULL, 1);
+		if (t_ret != 0) {
+			logmsg(LOGMSG_ERROR,
+					"%s: update_shadows_beforecommit failed %d\n",
+					__func__, t_ret);
+			ret = t_ret;
+		}
+	}
+
 	if (ret == 0 && rp->context && !throwdeadlock) {
 		set_commit_context(rp->context, commit_gen,
 			&(rctl->lsn), args, rectype);
 	}
+
+	if (update_shadows_locked)
+		bdb_osql_trn_repo_unlock();
+
+	if (ret != 0)
+		goto err;
 
 	if (td_stats) {
 		x2 = bb_berkdb_fasttime();

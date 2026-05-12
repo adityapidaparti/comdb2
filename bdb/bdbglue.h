@@ -60,5 +60,6 @@ void bdb_thread_event(struct bdb_state_tag *, enum bdb_thr_event);
 int bdb_am_i_coherent(struct bdb_state_tag *);
 int bdb_try_am_i_coherent(struct bdb_state_tag *);
 int bdb_is_open(struct bdb_state_tag *);
+void bdb_advance_last_applied_lsn(struct bdb_state_tag *, void *lsn);
 
 #endif /* INCLUDED_BDBGLUE_H */
