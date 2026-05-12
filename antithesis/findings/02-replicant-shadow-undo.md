@@ -33,8 +33,12 @@ Net SUT diff is **~145 lines across 7 files**.
 
 ## Reports
 
-- Control (30m): <https://honey-whale.antithesis.com/report/v5iRwax0dzB4PNBU5z79VXNN/>
-- Variant (30m): <https://honey-whale.antithesis.com/report/4TieAFU29zodUXjEVKP-hXPa/>
+| Arm | Run name | Run ID |
+|---|---|---|
+| Control (30m) | `comdb2-hunt2-control` | `v5iRwax0dzB4PNBU5z79VXNN` |
+| Variant (30m) | `comdb2-hunt2-iter10-confirm-30m` | `4TieAFU29zodUXjEVKP-hXPa` |
+
+Search the run names on the `honey-whale` tenant runs page.
 
 ## Caveats
 
