@@ -55,6 +55,7 @@ struct filepage_t;
 typedef struct filepage_t filepage_type;
 
 struct bdb_state_tag;
+struct __db_lsn;
 
 struct bdb_callback_tag;
 typedef struct bdb_callback_tag bdb_callback_type;
@@ -2076,6 +2077,7 @@ int bdb_init_table_version_cache(table_version_cache **cache);
 void bdb_free_table_version_cache(table_version_cache *cache);
 
 int bdb_get_myseqnum(bdb_state_type *bdb_state, seqnum_type *seqnum);
+int bdb_get_last_applied_lsn(bdb_state_type *bdb_state, struct __db_lsn *lsn);
 
 void bdb_replace_handle(bdb_state_type *parent, int ix, bdb_state_type *handle);
 

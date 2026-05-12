@@ -24,6 +24,7 @@
 #include <errno.h>
 #include <pthread.h>
 #include <limits.h>
+#include <poll.h>
 
 #include <list.h>
 #include <ctrace.h>
@@ -259,6 +260,8 @@ bdb_osql_trn_t *bdb_osql_trn_register(bdb_state_type *bdb_state,
     uint32_t durable_gen = 0;
     int backfill_required = 0;
     struct bfillhndl *bkfill_hndl = NULL;
+    DB_LSN requested_lsn = {0};
+    int have_requested_lsn = 0;
 
     if (gbl_extended_sql_debug_trace) {
         logmsg(LOGMSG_USER,
@@ -308,6 +311,8 @@ bdb_osql_trn_t *bdb_osql_trn_register(bdb_state_type *bdb_state,
 
             arg_lsn.file = file;
             arg_lsn.offset = offset;
+            requested_lsn = arg_lsn;
+            have_requested_lsn = 1;
 
             /* Verify generation numbers for durable-lsn case */
             if (durable_gen && my_gen != durable_gen)
@@ -364,6 +369,41 @@ bdb_osql_trn_t *bdb_osql_trn_register(bdb_state_type *bdb_state,
                                 &(shadow_tran->birth_lsn.offset));
     } else {
         shadow_tran->birth_lsn = shadow_tran->snapy_commit_lsn;
+    }
+
+    if ((shadow_tran->tranclass == TRANCLASS_SNAPISOL ||
+         shadow_tran->tranclass == TRANCLASS_SERIALIZABLE) &&
+        !bdb_amimaster(bdb_state) &&
+        (shadow_tran->snapy_commit_lsn.file != 0 || have_requested_lsn)) {
+        DB_LSN fence_lsn = shadow_tran->snapy_commit_lsn;
+        int i, caught_up = 0;
+
+        if (have_requested_lsn &&
+            (fence_lsn.file == 0 ||
+             log_compare(&requested_lsn, &fence_lsn) > 0))
+            fence_lsn = requested_lsn;
+
+        for (i = 0; i <= 50; i++) {
+            DB_LSN applied = {0};
+            if (!bdb_get_last_applied_lsn(bdb_state, &applied)) {
+                if (applied.file == 0 && applied.offset == 0) {
+                    caught_up = 1;
+                    break;
+                }
+            } else if (log_compare(&applied, &fence_lsn) >= 0) {
+                caught_up = 1;
+                break;
+            }
+            if (i < 50)
+                poll(NULL, 0, 10);
+        }
+
+        if (!caught_up) {
+            *bdberr = BDBERR_NOT_DURABLE;
+            cleanup_trn(trn);
+            trn = NULL;
+            goto done;
+        }
     }
 
     /* lock the translist and create a backfill handler here

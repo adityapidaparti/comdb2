@@ -1078,6 +1078,9 @@ struct bdb_state_tag {
     unsigned long long qvers[BDB_QUEUEDB_MAX_FILES];
 };
 
+extern DB_LSN gbl_last_applied_lsn;
+extern pthread_mutex_t gbl_last_applied_lsn_mutex;
+
 #include <net_types.h>
 
 void print(bdb_state_type *bdb_state, char *format, ...);

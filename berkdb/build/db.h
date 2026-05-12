@@ -3220,6 +3220,7 @@ struct __recovery_queue {
 struct __recovery_processor {
 	DB_LSN commit_lsn;
 	DB_LSN prev_commit_lsn;
+	DB_LSN shadow_lsn;
 	DB_ENV *dbenv;
 	pthread_mutex_t lk;
 	pthread_cond_t  wait;
@@ -3227,6 +3228,7 @@ struct __recovery_processor {
 	int num_fileids;
 	int has_logical_commit;
 	int has_schema_lock;
+	int update_shadows;
 	u_int32_t child;
 	unsigned long long context;
 	u_int32_t lockid;

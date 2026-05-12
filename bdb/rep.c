@@ -91,6 +91,8 @@ void create_master_lease_thread(bdb_state_type *bdb_state);
 int gbl_rep_process_warn_time = 10;
 int gbl_rep_process_pstack_time = 0;
 int gbl_prefer_non_blocking_coherency_check = 1;
+DB_LSN gbl_last_applied_lsn = {0};
+pthread_mutex_t gbl_last_applied_lsn_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 char *lsn_to_str(char lsn_str[], DB_LSN *lsn);
 void comdb2_dump_blockers(DB_ENV *);
@@ -3641,6 +3643,34 @@ int bdb_get_myseqnum(bdb_state_type *bdb_state, seqnum_type *seqnum)
         seqnum->generation = rep_gen;
     }
     return (seqnum->lsn.file > 0);
+}
+
+void bdb_advance_last_applied_lsn(bdb_state_type *bdb_state, void *plsn)
+{
+    DB_LSN *lsn = (DB_LSN *)plsn;
+
+    (void)bdb_state;
+    if (lsn == NULL || lsn->file == 0)
+        return;
+
+    Pthread_mutex_lock(&gbl_last_applied_lsn_mutex);
+    if (gbl_last_applied_lsn.file == 0 ||
+        log_compare(&gbl_last_applied_lsn, lsn) < 0)
+        gbl_last_applied_lsn = *lsn;
+    Pthread_mutex_unlock(&gbl_last_applied_lsn_mutex);
+}
+
+int bdb_get_last_applied_lsn(bdb_state_type *bdb_state, DB_LSN *lsn)
+{
+    (void)bdb_state;
+    if (lsn == NULL)
+        return 0;
+
+    Pthread_mutex_lock(&gbl_last_applied_lsn_mutex);
+    *lsn = gbl_last_applied_lsn;
+    Pthread_mutex_unlock(&gbl_last_applied_lsn_mutex);
+
+    return (lsn->file > 0);
 }
 
 int get_myseqnum(bdb_state_type *bdb_state, uint8_t *p_net_seqnum)
