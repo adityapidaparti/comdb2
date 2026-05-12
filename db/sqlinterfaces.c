@@ -4895,9 +4895,16 @@ void sqlengine_work_appsock(struct sqlthdstate *thd, struct sqlclntstate *clnt)
         clnt->query_rc = execute_sql_query(thd, clnt);
     }
 
+    /* Hold sql_lk symmetric with reqlog_long_running_sql_statements
+       (sqlinterfaces.c:6692). Without this, the watchdog probe can read
+       clnt->sql_ref under sql_lk and then race with this put_ref freeing
+       the underlying string_ref, causing a use-after-free abort in
+       get_ref (util/string_ref.c:77). */
+    Pthread_mutex_lock(&clnt->sql_lk);
     if (clnt->sql_ref) {
         put_ref(&clnt->sql_ref);
     }
+    Pthread_mutex_unlock(&clnt->sql_lk);
 
     osql_shadtbl_done_query(thedb->bdb_env, clnt);
     thrman_setfd(thd->thr_self, -1);
