@@ -2002,7 +2002,16 @@ void reqlog_long_running_clnt(struct sqlclntstate *clnt)
         return; /* Don't log blocking tranlog */
     }
 
+    /* Pin the string_ref alive for the lifetime of this function.
+     * Without this, reqlog_set_sql below calls get_ref on a raw pointer
+     * load that may have been freed by a concurrent put_ref in the SQL
+     * engine dispatch path (sqlinterfaces.c:4896). The watchdog probe
+     * holds clnt->sql_lk for the entire call, so taking get_ref here
+     * combined with the writer-side sql_lk pair closes the UAF window
+     * in get_ref (util/string_ref.c:77). */
     struct string_ref *sql = clnt->sql_ref;
+    if (sql)
+        sql = get_ref(sql);
     struct reqlogger logger;
 
     memset(&logger, 0, sizeof(struct reqlogger));
@@ -2017,6 +2026,7 @@ void reqlog_long_running_clnt(struct sqlclntstate *clnt)
     int duration_ms = U2M(logger.durationus);
 
     if (duration_ms < gbl_sql_time_threshold) {
+        put_ref(&sql);
         return;
     }
 
@@ -2038,6 +2048,7 @@ void reqlog_long_running_clnt(struct sqlclntstate *clnt)
 
     int duration_beyond_thresh_sec = (duration_ms - gbl_sql_time_threshold) / 1000;
     if ((duration_beyond_thresh_sec % gbl_longreq_log_freq_sec) != 0) {
+        put_ref(&sql);
         return;
     }
 
@@ -2052,12 +2063,14 @@ void reqlog_long_running_clnt(struct sqlclntstate *clnt)
         if (normSql) {
             calc_fingerprint(normSql, &unused, (unsigned char *)fp);
             if (reqlog_fingerprint_is_excluded(fp)) {
+                put_ref(&sql);
                 return;
             }
             have_fingerprint = 1;
         }
     }
     if (have_fingerprint && reqlog_fingerprint_is_excluded(fp)) {
+        put_ref(&sql);
         return; /* Excluded fingerprint */
     }
 
@@ -2086,6 +2099,7 @@ void reqlog_long_running_clnt(struct sqlclntstate *clnt)
     reqlog_free_all(&logger);
 
     put_ref(&logger.sql_ref);
+    put_ref(&sql);
 }
 
 void reqlog_log_all_longreqs(void)
