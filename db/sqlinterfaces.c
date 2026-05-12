@@ -5340,9 +5340,11 @@ void cleanup_clnt(struct sqlclntstate *clnt)
         free(clnt->query_stats);
         clnt->query_stats = NULL;
     }
+    Pthread_mutex_lock(&clnt->sql_lk);
     if (clnt->sql_ref) {
         put_ref(&clnt->sql_ref);
     }
+    Pthread_mutex_unlock(&clnt->sql_lk);
     if (gbl_expressions_indexes) {
         if (clnt->idxInsert)
             free(clnt->idxInsert);

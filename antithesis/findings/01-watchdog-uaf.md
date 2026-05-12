@@ -17,9 +17,9 @@ During that gap, comdb2's SQL execution path can free the underlying `string_ref
 Two-part, 20 lines total.
 
 - **Reader-side** ([`db/reqlog.c`](../../db/reqlog.c)) — the canonical fix: hoist `get_ref` to immediately after the pointer load, pinning the `string_ref` alive for the function's lifetime; release at every exit path (5 returns including function end).
-- **Writer-side** ([`db/sqlinterfaces.c`](../../db/sqlinterfaces.c)) — defense-in-depth: wrap the dispatch's terminating `put_ref(&clnt->sql_ref)` with the same `clnt->sql_lk` mutex the watchdog probe already holds. `sql_lk` was added by Bloomberg in 2022 (commit `b327a4d65`) to protect `clnt->sql` (the raw `char *`) but was never paired with `clnt->sql_ref` operations.
+- **Writer-side** ([`db/sqlinterfaces.c`](../../db/sqlinterfaces.c)) — defense-in-depth: wrap **every** `put_ref(&clnt->sql_ref)` with the same `clnt->sql_lk` mutex the watchdog probe already holds. Two call sites: the dispatch's terminating release (`sqlinterfaces.c:4901-4905`) and the `cleanup_clnt` teardown (`sqlinterfaces.c:5343-5346`). `sql_lk` was added by Bloomberg in 2022 (commit `b327a4d65`) to protect `clnt->sql` (the raw `char *`) but was never paired with `clnt->sql_ref` operations.
 
-The reader-side hoist closes the ~70-line race window on the observed bug; the writer-side lock pair closes the residual 1-2 instruction load-to-`get_ref` micro-window. Performance cost is negligible — both critical sections are microseconds.
+The reader-side hoist closes the ~70-line race window on the observed bug; the writer-side lock pair closes the residual 1-2 instruction load-to-`get_ref` micro-window. The `cleanup_clnt` wrap covers the terminal teardown path — by the time it runs, the client *should* be off any list the watchdog walks, but that's a structural invariant rather than a code-enforced one, so we lock-pair it for the same reason as dispatch. Performance cost is negligible — all three critical sections are microseconds.
 
 ## A/B verification
 
