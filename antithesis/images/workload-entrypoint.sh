@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Workload container entrypoint.
 #
-# Waits for the comdb2 cluster to be reachable. The bank container also
-# creates and seeds the bank + register tables (one container does it to
-# avoid two workloads racing CREATE TABLE — the schema-change losers can
-# leave peer nodes unable to open the table file and FATAL-exit).
+# Waits for the comdb2 cluster to be reachable. The bank container seeds
+# the register table here (one container does it to avoid two workloads
+# racing CREATE TABLE — the schema-change losers can leave peer nodes
+# unable to open the table file and FATAL-exit). Bank tables are seeded
+# by `bank/first_seed.py`, a `first_` test command that Antithesis runs
+# once per timeline after setup_complete and before any drivers.
 #
 # After seeding, every workload container exec's a long-running idle loop.
 # Antithesis dispatches test commands from /opt/antithesis/test/v1/ as
@@ -36,11 +38,11 @@ if ! cdb2sql --tabs "${DBNAME}" "@${COMDB2_HOST}" "select 1" >/dev/null 2>&1; th
 fi
 
 if [[ "${HOSTNAME}" == "bank" ]]; then
-    echo "[workload] seeding bank + register tables..."
-    if python3 /opt/antithesis/test/v1/bank/helper_seed.py; then
-        echo "[workload] seed ok"
+    echo "[workload] seeding register table..."
+    if python3 /opt/antithesis/test/v1/register/helper_seed.py; then
+        echo "[workload] register seed ok"
     else
-        echo "[workload] seed reported a problem (continuing anyway; workload-side checks will surface it)" >&2
+        echo "[workload] register seed reported a problem (continuing anyway; workload-side checks will surface it)" >&2
     fi
 fi
 

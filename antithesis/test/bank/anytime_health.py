@@ -26,7 +26,7 @@ def main() -> int:
     r = cdb2sql("select 1", timeout_secs=4.0)
     if r.ok:
         reachable(
-            "anytime.bank_cluster_responds_to_select_1",
+            "bank_health_check_valid",
             {"stdout": r.stdout.strip()},
         )
     # Always exit 0 — failure here is fault-induced and not a workload bug.
