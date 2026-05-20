@@ -5,8 +5,16 @@ Use the `antithesis-setup` skill to scaffold and manage this directory. Use the 
 **snouty run**
 Use `snouty run --webhook basic_test --config antithesis/config` to start an Antithesis run. Always run `compose build` first to ensure images are up to date.
 
+Do **not** submit runs via `snouty api webhook` with `--antithesis.config_image` / `--antithesis.images` pinned to specific digests harvested from prior runs. Honey-whale's registry garbage-collects old config-image digests and the run will die at ~2m with "Cannot find image: 'snouty-config' digest ...". Always go through `snouty run --config` so a fresh config image is built and pushed for each submission.
+
 **snouty validate**
-Use this command to quickly validate changes to the Antithesis scaffolding. See `snouty validate --help` for details.
+Use this command to quickly validate changes to the Antithesis scaffolding. See `snouty validate --help` for details. The default timeout is too short for the 5-node comdb2 compose — `compose up --detach` alone takes ~90s — so pass `--timeout 300`. A successful run prints `Setup-complete event detected`, lists the discovered scripts (`Found N first, N driver, N anytime, N eventually, N finally`), runs each one, and ends with `Setup validation successful.`
+
+**Antithesis duration vs wall clock**
+`--duration N` is fault-injection minutes, not wall clock. Total wall ≈ duration + ~4h for queue/setup + Phase C report-gen. Snouty's `Expect a report email from Antithesis around …` line at submission time is the accurate estimate to quote. A 12h run finishes ~16h after `snouty run` returns.
+
+**"IncompleteTimed out" terminal status**
+For a run that hits its full duration cap and completes Phase C, the dashboard shows status `IncompleteTimed out` with elapsed ≈ duration + setup overhead. This is the **normal** terminal status — the report and `hasTriageResults: true` are present. The same label with elapsed `<5m` is a real setup failure (image not found, compose-up wedged, etc.) — distinguish by elapsed time, not by the status string.
 
 **setup-complete.sh**
 Inject this script into a Dockerfile to notify Antithesis that setup is complete. This script should only run once the system under test is ready for testing. Antithesis will not run any test commands until it receives this event.
