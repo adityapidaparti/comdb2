@@ -386,7 +386,8 @@ bdb_osql_trn_t *bdb_osql_trn_register(bdb_state_type *bdb_state,
         for (i = 0; i <= 50; i++) {
             DB_LSN applied = {0};
             if (!bdb_get_last_applied_lsn(bdb_state, &applied)) {
-                if (applied.file == 0 && applied.offset == 0) {
+                if (applied.file == 0 && applied.offset == 0 &&
+                    fence_lsn.file == 0 && fence_lsn.offset == 0) {
                     caught_up = 1;
                     break;
                 }

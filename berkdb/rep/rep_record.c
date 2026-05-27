@@ -7591,6 +7591,11 @@ restart:
 			lsnp->file, lsnp->offset);
 	ret = __db_apprec(dbenv, lsnp, trunclsnp, undo, DB_RECOVER_NOCKP);
 
+	/* Seed the apply fence after recovery so readers don't admit on
+	 * a stale {0,0} sentinel post-truncate. */
+	if (ret == 0)
+		bdb_advance_last_applied_lsn(dbenv->app_private, trunclsnp);
+
 	/* Increase generation before releasing recovery lock */
 	if (i_am_master) {
 		uint32_t newgen = rep->gen+(20+rand()%20);

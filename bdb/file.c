@@ -3362,6 +3362,18 @@ again:
      */
     bdb_state->dbenv->set_bulk_stops_on_page(bdb_state->dbenv, 1);
 
+    /* Seed the process-local apply fence after startup recovery/repverify.
+     * Without this, gbl_last_applied_lsn stays at {0,0} until the first
+     * post-startup replicant apply, and bdb_osql_trn_register's zero-sentinel
+     * bypass would admit SERIALIZABLE reads with no fence on a nonzero LSN. */
+    {
+        DB_LSN recovered_lsn = {0};
+
+        bdb_get_current_lsn(bdb_state, &recovered_lsn.file,
+                            &recovered_lsn.offset);
+        bdb_advance_last_applied_lsn(bdb_state, &recovered_lsn);
+    }
+
     logmsg(LOGMSG_DEBUG, "passed_dbenv_open\n");
     bdb_state->passed_dbenv_open = 1;
 
